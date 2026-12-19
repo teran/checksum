@@ -3,8 +3,8 @@ package legacy
 import (
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -31,9 +31,59 @@ type Database struct {
 	Path      string
 	Schema    Schema
 	IsChanged bool
+
+	mu sync.Mutex
 }
 
-var mutex = &sync.Mutex{}
+// atomicWriteFile writes data to path atomically and with the given
+// permissions. It writes to a temporary file in the same directory, fsyncs it,
+// closes it, and then renames it over the target. On POSIX systems rename(2) is
+// atomic, so a concurrent reader never observes a partially written file, and an
+// interrupted write cannot corrupt an existing inventory.
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+// cloneDataObject returns a deep copy of in, or nil if in is nil. The returned
+// object is fully independent: mutating it never affects the stored schema.
+func cloneDataObject(in *DataObject) *DataObject {
+	if in == nil {
+		return nil
+	}
+	c := *in
+	return &c
+}
 
 // NewDatabase creates new Database object
 func NewDatabase(path string) (*Database, error) {
@@ -56,7 +106,7 @@ func NewDatabase(path string) (*Database, error) {
 			return nil, errors.Errorf("Error marshaling initial JSON: %s", err)
 		}
 
-		err = ioutil.WriteFile(path, js, 0644)
+		err = atomicWriteFile(path, js, 0600)
 		if err != nil {
 			return nil, errors.Errorf("Error creating schema: %s", err)
 		}
@@ -79,16 +129,16 @@ func NewDatabase(path string) (*Database, error) {
 
 // ReadOne reads Data entry for specific file
 func (d *Database) ReadOne(path string) (*DataObject, bool) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	data, ok := d.Schema.Data[path]
 	return data, ok
 }
 
 // WriteOne writes Data entry for specific file
 func (d *Database) WriteOne(path string, data *DataObject) (*DataObject, bool) {
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.Schema.Data[path] = data
 	d.IsChanged = true
 
@@ -98,8 +148,8 @@ func (d *Database) WriteOne(path string, data *DataObject) (*DataObject, bool) {
 
 // DeleteOne deletes Data entry for specified path
 func (d *Database) DeleteOne(path string) bool {
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 
 	if _, ok := d.Schema.Data[path]; !ok {
 		return false
@@ -111,8 +161,8 @@ func (d *Database) DeleteOne(path string) bool {
 
 // Count returns count of elements in database
 func (d *Database) Count() int {
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 
 	return len(d.Schema.Data)
 }
@@ -121,8 +171,8 @@ func (d *Database) Count() int {
 func (d *Database) ListPaths() []string {
 	keys := make([]string, 0, d.Count())
 
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for k := range d.Schema.Data {
 		keys = append(keys, k)
 	}
@@ -130,17 +180,25 @@ func (d *Database) ListPaths() []string {
 	return keys
 }
 
-// MapObjects Returns objects map
+// MapObjects returns a deep copy of the objects map. The returned map and its
+// DataObject values are isolated from the database: mutating them does not affect
+// the stored schema, and concurrent WriteOne/DeleteOne do not race with readers
+// of the returned copy.
 func (d *Database) MapObjects() map[string]*DataObject {
-	mutex.Lock()
-	defer mutex.Unlock()
-	return d.Schema.Data
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	result := make(map[string]*DataObject, len(d.Schema.Data))
+	for k, v := range d.Schema.Data {
+		result[k] = cloneDataObject(v)
+	}
+	return result
 }
 
 // Commit writes all the in-mem changes to disk
 func (d *Database) Commit() error {
-	mutex.Lock()
-	defer mutex.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if !d.IsChanged {
 		return nil
 	}
@@ -152,6 +210,5 @@ func (d *Database) Commit() error {
 		return err
 	}
 
-	err = ioutil.WriteFile(d.Path, js, 0644)
-	return err
+	return atomicWriteFile(d.Path, js, 0600)
 }
