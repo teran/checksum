@@ -64,9 +64,9 @@ That is the exact command CI runs. Note:
 * The only tests are `database/legacy/database_test.go` and
   `utils/concurrent/writer_test.go`, both **happy-path**.
 * There are **no tests** for `main.go`, `config.go`, or `operations.go`.
-* CI runs `go test`, **not** `go test -race` — and the concurrency path has a
-  known race (see below), so running `go test -race ./...` locally may surface
-  it.
+* CI runs `go test`, **not** `go test -race`. The concurrency path is now
+  guarded by race tests in the database suite that pass under
+  `go test -race ./...`, but the detector is still not part of CI.
 
 ---
 
@@ -84,39 +84,29 @@ That is the exact command CI runs. Note:
 These are **current-state facts** documented honestly in `SPEC.md`. Fix them if
 your task touches the relevant code; otherwise do not assume they are handled.
 
-1. **Data race in `MapObjects()` (X05/P05).** `database/legacy`
-   `MapObjects()` returns the **live map** reference. In `main.go` the verify
-   pass reads that map without holding the mutex while `WriteOne`/`DeleteOne`
-   write it → fatal **"concurrent map read and map write"** under concurrency.
-   If you touch this path, prefer `ListPaths()` (which copies under the mutex)
-   or return a copy.
-
-2. **Non-atomic `Commit()` / `NewDatabase()` (X05/N27).** Both write via
-   `ioutil.WriteFile` directly to the target path — no temp file + rename, no
-   fsync. Interruption corrupts the whole inventory.
-
-3. **Stale / inconsistent Go version (C05/N33).** `go.mod` declares
+1. **Stale / inconsistent Go version (C05/N33).** `go.mod` declares
    `go 1.26.0`; CI pins `1.25.x` (which is **below** go.mod). Both are behind
    the appspec SSOT (Go 1.27.5). If you bump Go, update **both** `go.mod` and
    the CI `setup-go` versions together.
 
-4. **No CI quality gates yet.** There is no Makefile, and CI only runs
+2. **No CI quality gates yet.** There is no Makefile, and CI only runs
    markdownlint + `go test ./...` + goreleaser build/release. **Absent:**
    coverage gate, `-race`, golangci-lint, gosec, govulncheck, gitleaks, gremlins
    (mutation), go-arch-lint, e2e. Do **not** write docs or badges implying these
    exist.
 
-5. **Deprecated dependencies (S13).** `github.com/pkg/errors`,
+3. **Deprecated dependencies (S13).** `github.com/pkg/errors`,
    `gopkg.in/cheggaaa/pb.v1`, and stdlib `io/ioutil` are deprecated. Migrate
    only if your task is dependency cleanup.
 
-6. **Flat, non-layered layout (A01/A03).** `package main` + `database/legacy` +
+4. **Flat, non-layered layout (A01/A03).** `package main` + `database/legacy` +
    `utils/concurrent`. No `cmd/`/`domain/`/`application`/`infrastructure`
    layering, no `internal/`, no arch-gate.
 
-7. **Security defects.** DB written **0644** (should be 0600); symlinks followed
-   with no canonicalization/O_NOFOLLOW (symlink-escape + TOCTOU); filenames
-   printed raw to stdout (ANSI injection). No HITL/backup for `--delete-missed`.
+5. **Security defects (remaining).** Symlinks are followed with no
+   canonicalization/O_NOFOLLOW (symlink-escape + TOCTOU); filenames are printed
+   raw to stdout (ANSI injection). No HITL/backup for `--delete-missed`. (The
+   former 0644 permissions defect is fixed — the DB is now written 0600.)
 
 ---
 
@@ -133,8 +123,9 @@ your task touches the relevant code; otherwise do not assume they are handled.
 * **Output tags:** `[INFO]`, `[OK]`, `[FAIL]`, `[MISS]`, `[CALCULATED]`,
   `[WARN]`/`[NOTE]`, plus a final summary block. Preserve these in user-facing
   output.
-* **Concurrency:** `golang.org/x/sync/errgroup` with `SetLimit`; counters updated
-  with `sync/atomic`. Be careful around `MapObjects()` (see defects).
+* **Concurrency:** `golang.org/x/sync/errgroup` with `SetLimit`; counters use
+  `sync/atomic`. `MapObjects()` returns a **deep copy** built under the
+  per-instance mutex, so it is safe to mutate the returned map/objects.
 * **Tests:** `stretchr/testify` `suite`/`require`. Add tests for any code you
   change, following the existing suite style.
 
