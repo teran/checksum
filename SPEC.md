@@ -8,8 +8,8 @@ the README AI-Generated disclaimer is **not** required (D10/N68 N/A).
 
 > **Orientation of this document.** This SPEC documents the project **as it is
 > today** (the current, as-is implementation). It is **not** a target/aspirational
-> spec: where a mechanism (a CI gate, a Makefile, a layered layout, atomic writes)
-> is **absent**, this document says so explicitly instead of pretending it exists.
+> spec: where a mechanism (a CI gate, a Makefile, a layered layout) is
+> **absent**, this document says so explicitly instead of pretending it exists.
 > Target quality gates are planned separately and are deliberately **not** listed
 > as present here.
 
@@ -173,19 +173,22 @@ checksum/
 
 ### Known defects in the current architecture (recorded as-is)
 
-* **Data race (X05/P05):** `MapObjects()` returns the **live** `map` reference
-  (protected only momentarily by the mutex during the return). Workers then read
-  that map in the verify loop **without** holding the mutex while `WriteOne` /
-  `DeleteOne` write to it under the global mutex → **"concurrent map read and
-  map write"** fatal crash under concurrency. `ListPaths()` / `Count()` acquire
-  the mutex correctly; `MapObjects()` does not protect the returned map's
-  lifetime.
-* **Non-atomic write (X05/N27):** `Commit()` and `NewDatabase()` write via
-  `ioutil.WriteFile` directly to the target path — **no temp file + rename, no
-  fsync**. An interruption mid-write corrupts the whole inventory.
-* **Global package-level mutex (LIB02-style):** `database/legacy` uses a
-  package-level `sync.Mutex` shared by all `Database` instances.
 * **Flat, non-layered layout (A01):** no arch-gate enforces boundaries (A03 gap).
+
+The following three defects were previously present and are now **FIXED**:
+
+* **Data race (X05/P05) — FIXED.** `MapObjects()` previously returned the live
+  `map` reference, so verify workers read it without the mutex while
+  `WriteOne`/`DeleteOne` wrote to it → fatal "concurrent map read and map
+  write". `MapObjects()` now returns a **deep copy** (a new map with each
+  `*DataObject` cloned) built under the lock.
+* **Non-atomic write (X05/N27) — FIXED.** `Commit()`/`NewDatabase()` previously
+  wrote via `ioutil.WriteFile` directly to the target path (no temp+rename, no
+  fsync). Both now write through a new `atomicWriteFile` helper (temp file in
+  the same dir → write → fsync → close → `os.Rename`).
+* **Global package-level mutex (LIB02-style) — FIXED.** `database/legacy` moved
+  from a package-global `sync.Mutex` to a **per-instance** `mu sync.Mutex`
+  field on `Database`.
 
 ---
 
@@ -236,7 +239,9 @@ CLI codes are **N/A** (documented below).
 * **CLI03 redact sensitive output (SEC02):** N/A — no secrets in output;
   output is file paths + status tags. (See ANSI injection risk below.)
 * **CLI04 config file permissions (S22):** the state DB is written with mode
-  **0644** (world-readable) — **should be 0600**. Recorded as a defect (N59/S22).
+  **0600** (owner-only). The initial create in `NewDatabase` and every
+  `Commit()` (including the atomic temp file) use 0600 — the former 0644
+  defect (N59/S22) is fixed.
 * **CLI05 no shell injection (S11):** the Go binary performs no shell exec → N/A.
 * **CLI06 no plaintext secret persistence (N69):** N/A — no secrets are persisted
   at all. The DB stores only file metadata (length + hashes), not secrets.
@@ -253,35 +258,35 @@ CLI codes are **N/A** (documented below).
 >   filepath.Walk with no canonicalization/O_NOFOLLOW/open-then-verify; a hostile
 >   tree can read out-of-scope files (e.g. /etc/shadow).
 > * [HIGH] TOCTOU (S28): between os.Stat (length) and os.Open (hash).
-> * [HIGH] Data race (X05/P05): MapObjects() returns the live map; workers read
->   it un-locked while WriteOne writes → fatal 'concurrent map read and map
->   write'.
-> * [MED] Non-atomic write (X05/N27): ioutil.WriteFile without temp+rename/fsync
->   → interruption corrupts the whole inventory.
-> * [MED] Permissions (S22/N59): DB written 0644 (world-readable); should be
->   0600.
 > * [MED] ANSI injection (S18): filenames printed raw to stdout.
 > * [MED] Supply-chain (S13/C05/C03): go.sum committed but no CI gates
 >   configured; deprecated deps (pkg/errors, pb.v1, io/ioutil).
-> * [LOW] --delete-missed without backup; panics; global package-level mutex
->   (LIB02).
+> * [LOW] --delete-missed without backup; panics.
+> * [FIXED] Data race (X05/P05): MapObjects() returns a deep copy under the
+>   lock — resolved.
+> * [FIXED] Non-atomic write (X05/N27): Commit()/NewDatabase() write via
+>   atomicWriteFile (temp+rename+fsync) — resolved.
+> * [FIXED] Permissions (S22/N59): DB (create + commit + temp file) now written
+>   0600 — resolved.
+> * [FIXED] Global package-level mutex (LIB02): moved to a per-instance `mu` on
+>   Database — resolved.
 >
 > **Documented non-issues:** no secrets (N69 N/A — at-rest encryption not
-> required; correct control = 0600 + atomic write); no ReDoS (Go regexp is RE2);
-> no SSRF; JSON decode is safe (no eval/XXE).
+> required; the 0600 + atomic-write controls are now implemented); no ReDoS (Go
+> regexp is RE2); no SSRF; JSON decode is safe (no eval/XXE).
 
 ### Data sensitivity classification (S14 §3)
 
 | Data class | Sensitivity | Confidentiality | Integrity | Availability |
 | ------------ | ------------- | ----------------- | ----------- | -------------- |
-| File metadata (length, SHA-1, SHA-256, mtime) in DB | **Low / Public-ish** (integrity check data) | not required (no secrets) | **required** — tampering would mask file changes; idempotent upsert (X02) | durability — DB must not be corrupted (violated by non-atomic write) |
+| File metadata (length, SHA-1, SHA-256, mtime) in DB | **Low / Public-ish** (integrity check data) | not required (no secrets) | **required** — tampering would mask file changes; idempotent upsert (X02) | durability — DB must not be corrupted (now guaranteed by atomic write) |
 | Filenames / paths scanned & stored | **Low** (user's own paths) | not required | — | — |
 | The scanned file *contents* | **Low** — only their hashes are stored; contents are read transiently for hashing | contents never persisted or logged | hash must be accurate | — |
 
 Derived controls: no encryption at rest needed (no secrets; X04 N/A on
-encryption), but the DB **should** be written atomically (temp+rename) and with
-**0600** permissions; destructive `--delete-missed` should have an operator
-confirmation (S12).
+encryption); the DB is now written **atomically** (temp+rename via
+`atomicWriteFile`) with **0600** permissions (both implemented). Destructive
+`--delete-missed` should still have an operator confirmation (S12).
 
 ---
 
@@ -295,19 +300,20 @@ confirmation (S12).
   keyed by the file path** (`Schema.Data[path] = data`), so repeated runs never
   create duplicate entries for the same path. (N25 N/A.)
 * **X04 persistence:** storage is a **single JSON file** (`database/legacy`),
-  written with mode **0644**, containing a `Schema{data, modified}` map.
+  written with mode **0600**, containing a `Schema{data, modified}` map.
   **No migrations / versioning** of the schema (there is no schema version field).
   **Encryption at rest:** not required (no secrets — see §6). Access: the whole
   file is loaded into memory at open and rewritten on `Commit()`.
 * **X05 concurrency:**
-  * **In-memory:** all DB methods are guarded by a **global package-level
-    `sync.Mutex`**; the verify pass uses an `errgroup` with `SetLimit`.
-  * **KNOWN DEFECT — MapObjects data race:** `MapObjects()` returns the **live
-    map**; workers read it without the mutex while `WriteOne`/`DeleteOne` write
-    it → fatal concurrent-map read/write under concurrency.
-  * **KNOWN DEFECT — non-atomic Commit:** `Commit()`/`NewDatabase()` use
-    `ioutil.WriteFile` directly (no temp+rename/fsync) → partial/corrupt state on
-    interruption (N27).
+  * **In-memory:** all DB methods are guarded by a **per-instance `mu
+    sync.Mutex`** on `Database`; the verify pass uses an `errgroup` with
+    `SetLimit`.
+  * **MapObjects data race — FIXED:** `MapObjects()` returns a **deep copy** (a
+    new map with each `*DataObject` cloned) built under the lock, so concurrent
+    `WriteOne`/`DeleteOne` no longer race with readers of the returned map.
+  * **Non-atomic Commit — FIXED:** `Commit()`/`NewDatabase()` write through the
+    `atomicWriteFile` helper (temp file + fsync + `os.Rename`), so interruption
+    can no longer corrupt the state (N27).
 
 ---
 
@@ -370,13 +376,15 @@ planned but not yet implemented):**
 | shellcheck (conditional) | C07 | No shell scripts in repo besides a completion snippet; **not run** |
 | markdownlint | D-codes | **Present** — run in both workflows |
 
-**Test suite (T01/T03) — current state:** tests exist only for
-`database/legacy` (`database_test.go`) and `utils/concurrent` (`writer_test.go`),
-both **happy-path** only. There are **no tests** for `main.go`, `config.go`, or
-`operations.go`, and the **concurrency path is unguarded** (no race coverage).
-Tests are hermetic (touch only temp files / in-memory buffers; no network), so
-T03 hermeticity holds, but coverage is far below the hand-written threshold and
-no gate enforces it.
+**Test suite (T01/T03) — current state:** tests exist for `database/legacy`
+(`database_test.go`) and `utils/concurrent` (`writer_test.go`). There are **no
+tests** for `main.go`, `config.go`, or `operations.go`. The database suite now
+includes **race tests** (`TestConcurrentMapObjectsAndWriteOne`,
+`TestConcurrentReadDuringCommit`) that pass under `go test -race`, but **CI
+still runs only `go test`** — the race detector is not part of CI. Tests are
+hermetic (touch only temp files / in-memory buffers; no network), so T03
+hermeticity holds, but coverage is far below the hand-written threshold and no
+gate enforces it.
 
 **Version consistency (C05/N33):** Go is stale vs SSOT and CI pins **below**
 `go.mod` (see §2) — a recorded defect.
@@ -421,9 +429,7 @@ implementation (target gates are planned separately, not claimed here):
 * **C08GO / C02 / N15** — no mutation gate. **C07GO / A03** — no arch-gate.
 * **C04 / T02 / C09GO** — no e2e. **C05 / N33 / N01GO** — stale Go; CI < go.mod.
 * **A01 / A03** — flat, non-layered layout; no arch-gate.
-* **X05 / N27** — non-atomic write; **X05 / P05** — MapObjects data race.
 * **S04 / S28 / N03** — no ALLOW_DIRS / symlink handling; symlink-escape risk.
-* **S22 / N59** — DB written 0644 (should be 0600).
 * **S18** — ANSI injection via raw filename output.
 * **D05 / N39, D06 / N40, D07 / N41** — missing community files.
 * **L01GO / N04GO** — stdlib `log`/`fmt` instead of a structured logger.
