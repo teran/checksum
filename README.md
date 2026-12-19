@@ -4,9 +4,9 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/teran/checksum)](https://goreportcard.com/report/github.com/teran/checksum)
 [![Go Reference](https://pkg.go.dev/badge/github.com/teran/checksum.svg)](https://pkg.go.dev/github.com/teran/checksum)
 
-Utility to store length, sha1, sha256 hashes of files in dedicated "database"
-(actually just a JSON file) to verify it later as a part of consistency check
-with automatic new file indexing.
+Utility to store length, sha1, sha256 hashes of files in a dedicated "database"
+(actually just a JSON file) to verify them later as part of a consistency check,
+with automatic indexing of new files.
 
 ## Usage
 
@@ -15,11 +15,6 @@ with automatic new file indexing.
 Utility to verify files consistency with length, SHA1 and SHA256
 
 Usage: checksum [FLAG]...
-
-Version:
-    version: 0.8.6-SNAPSHOT-641103d
-    built with: go1.22.4
-    built at: 2024-06-30T06:41:18Z
 
 Description:
     checksum creates database (actually just a JSON file) to store file length, SHA1, SHA256
@@ -44,22 +39,23 @@ Flags:
 ```
 <!-- markdownlint-enable MD013 -->
 
-## Why to use checksum but md5sum, shasum and other
+## Why use checksum instead of md5sum, shasum and others
 
-checksum provides straight workflow for verification and adding new files processes
-to avoid remembering something like `find $dir | xargs md5sum >> /tmp/database.txt`.
+`checksum` provides a straight workflow for the verification and new-file-adding
+processes, so you don't have to remember things like
+`find $dir | xargs md5sum >> /tmp/database.txt`.
 
-checksum automatically:
+`checksum` automatically:
 
 * verifies files
-* adds new
-* report about fails and misses
+* adds new files
+* reports about fails and misses
 
 ## How to install
 
-Just refer to [releases page](https://github.com/teran/checksum/releases) and
-download appropriate binary for your platform or build your own one right from
-master.
+Refer to the [releases page](https://github.com/teran/checksum/releases) and
+download the appropriate binary for your platform, or build your own directly
+from `master`.
 
 ## Build
 
@@ -73,3 +69,13 @@ Build:
 ```bash
 goreleaser build --snapshot --clean
 ```
+
+Or, without goreleaser:
+
+```bash
+go build -o checksum .
+```
+
+## License
+
+[GPL-2.0](LICENSE)
