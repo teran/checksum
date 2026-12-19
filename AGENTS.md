@@ -36,7 +36,17 @@ contrib/complete.d/      bash/zsh completion script
 
 ## How to build
 
-Build a local (snapshot) binary with goreleaser:
+The build-system interface (R07) is a **Makefile** at the repo root
+(parameterized by `APP_CLASS=cli`). CI binds to it:
+
+* `make build` — `goreleaser build --snapshot --clean` → `dist/`.
+* `make lint` — `go vet ./...` + a `gofmt` check.
+* `make test` — `go test ./...`.
+* `make mutation` — declared for interface completeness but **not** wired into
+  CI (gremlins not installed; the gate is a separate effort).
+* `make fmt`, `make clean` — convenience.
+
+Build a local (snapshot) binary directly with goreleaser:
 
 ```bash
 goreleaser build --snapshot --clean
@@ -59,7 +69,7 @@ go build -o checksum .
 go test ./...
 ```
 
-That is the exact command CI runs. Note:
+That is the exact command `make test` (and CI) runs. Note:
 
 * The only tests are `database/legacy/database_test.go` and
   `utils/concurrent/writer_test.go`, both **happy-path**.
@@ -89,8 +99,9 @@ your task touches the relevant code; otherwise do not assume they are handled.
    the appspec SSOT (Go 1.27.5). If you bump Go, update **both** `go.mod` and
    the CI `setup-go` versions together.
 
-2. **No CI quality gates yet.** There is no Makefile, and CI only runs
-   markdownlint + `go test ./...` + goreleaser build/release. **Absent:**
+2. **No CI quality gates yet.** A Makefile build-system interface (R07) is
+   present, and CI runs markdownlint + `make lint` (`go vet` + gofmt) + `make
+   test` (`go test ./...`) + goreleaser build/release. **Absent:**
    coverage gate, `-race`, golangci-lint, gosec, govulncheck, gitleaks, gremlins
    (mutation), go-arch-lint, e2e. Do **not** write docs or badges implying these
    exist.
@@ -133,11 +144,11 @@ your task touches the relevant code; otherwise do not assume they are handled.
 
 ## Planned but not yet implemented
 
-* A **Makefile** / build-system interface (R07) and target **CI quality gates**
-  (coverage ≥ 85% hand-written, `-race`, golangci-lint, gosec, govulncheck,
-  gitleaks, gremlins, go-arch-lint, e2e). These are a **separate, later
-  effort** — they are intentionally **not** present today, and documentation
-  must not claim they are.
+* The target **CI quality gates** (coverage ≥ 85% hand-written, `-race`,
+  golangci-lint, gosec, govulncheck, gitleaks, gremlins, go-arch-lint, e2e).
+  The Makefile build-system interface (R07) is present; these gates are a
+  **separate, later effort** — they are intentionally **not** present today, and
+  documentation must not claim they are.
 
 ---
 
