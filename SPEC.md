@@ -99,11 +99,19 @@ defects.
   / master builds get goreleaser's `{{.Version}}` (a SNAPSHOT-style version from
   goreleaser). The binary default (`appVersion = "No version specified(probably
   trunk build)"`) is replaced at release/build time.
-* **Build-system interface (R07) — current state: ABSENT.** There is **no
-  `Makefile`** and no equivalent task runner. CI binds **directly** to raw
-  language commands (`go test ./...`, `go build ./...`, `goreleaser build
-  --snapshot`), which is the anti-pattern N31 in the appspec. Recorded as-is; a
-  build-system interface is planned but not yet present.
+* **Build-system interface (R07) — PRESENT.** A **`Makefile`** at the repo root
+  is the standard, language-agnostic build interface, parameterized by
+  `APP_CLASS=cli` / `APP=checksum` (single-application repo → `make + tools`,
+  R10). It provides the mandatory targets `build`, `test`, `lint`, `mutation`
+  plus convenience `fmt` / `clean`. CI binds to `make <target>` instead of raw
+  language commands (N31 resolved). **Honest scoping (as-is):** `make test` =
+  `go test ./...` (no `-race` / coverage gate — separate later effort); `make
+  lint` = `go vet ./...` + a `gofmt` check (golangci-lint / gosec /
+  govulncheck / go-arch-lint are a separate effort, not installed); `make
+  mutation` is **declared** for interface completeness but **not** bound in CI
+  and fails honestly (clear message, non-zero exit) when gremlins is absent (the
+  mutation gate is a separate effort). Optional targets `container-image` and
+  `e2e` are **not** declared (no Dockerfile, no e2e tests — N31).
 
 ---
 
@@ -349,28 +357,32 @@ N/A). There is no metrics endpoint, no Prometheus exposure, no profiling server.
 **CI provider (R06):** GitHub Actions. Workflows:
 
 * `.github/workflows/verify.yml` — on push to `master` / pull requests:
-  `markdownlint` + `unittests` (`go test ./...` on Go 1.25.x) + `build`
-  (`goreleaser build --snapshot`).
+  `markdownlint` + `lint` (`make lint`: `go vet ./...` + gofmt) + `unittests`
+  (`make test`: `go test ./...` on Go 1.25.x) + `build` (`make build`:
+  `goreleaser build --snapshot --clean`).
 * `.github/workflows/release.yml` — on tags `v*`: `markdownlint` + `unittests`
-  (`go test ./...` + `go build -v ./...`) then `goreleaser release --clean`.
+  (`make test`) + `build` (`make build`), then `goreleaser release --clean` (the
+  tag release step uses goreleaser directly).
 
 **Semantic pipeline actually implemented (as-is):**
-`markdownlint → go test → build (goreleaser)` on PR/push, plus goreleaser release
-on tags. **Nothing more.**
+`markdownlint → lint (make lint) → test (make test) → build (make build)` on
+PR/push, plus goreleaser release on tags. **Nothing more.** The `mutation` make
+target exists for interface completeness but is **not** wired into CI (separate
+later effort).
 
 **Quality gates that are NOT present (documented honestly — target gates are
 planned but not yet implemented):**
 
 | Mechanic | Code | Current state |
 | ---------- | ------ | --------------- |
-| Makefile / build-system interface | R07/N31 | **Absent** — CI binds to raw `go test`/`go build`/goreleaser (N31) |
+| Makefile / build-system interface | R07/N31 | **Present** — `Makefile` (`build`/`test`/`lint`/`mutation`/`fmt`/`clean`); CI binds to `make <target>` (N31 resolved). `mutation` declared but not wired into CI (honest — gremlins is a separate effort) |
 | Coverage gate | C01/C09/N06/N67 | **Not present** — `go test ./...` has no `-cover`, no threshold, no failure |
-| Race detector | C04GO | **Not present** — CI runs `go test`, not `go test -race` |
-| Linter (golangci-lint) | C03GO | **Not present** — no golangci-lint, no gofmt/gofumpt CI check |
+| Race detector | C04GO | **Not present** — CI runs `make test` (plain `go test ./...`), not `go test -race` |
+| Linter (golangci-lint) | C03GO | **Not present** — no golangci-lint; `make lint` runs only `go vet` + a `gofmt` check |
 | SAST (gosec) | C05GO | **Not present** |
 | Dependency audit (govulncheck) | C06GO | **Not present** |
 | Secret scan (gitleaks) | C03/N28 | **Not present** |
-| Mutation (gremlins) | C08GO/C02/N15 | **Not present** |
+| Mutation (gremlins) | C08GO/C02/N15 | **Not present** — `make mutation` target is declared but not configured (gremlins not installed) and not run in CI |
 | Arch-gate (go-arch-lint) | C07GO/A03 | **Not present** (and layout is flat, not layered) |
 | e2e | C04/T02/C09GO | **Not present** — no e2e tests, no harness |
 | shellcheck (conditional) | C07 | No shell scripts in repo besides a completion snippet; **not run** |
@@ -381,7 +393,8 @@ planned but not yet implemented):**
 tests** for `main.go`, `config.go`, or `operations.go`. The database suite now
 includes **race tests** (`TestConcurrentMapObjectsAndWriteOne`,
 `TestConcurrentReadDuringCommit`) that pass under `go test -race`, but **CI
-still runs only `go test`** — the race detector is not part of CI. Tests are
+still runs only `make test` (plain `go test ./...`)** — the race detector is not
+part of CI. Tests are
 hermetic (touch only temp files / in-memory buffers; no network), so T03
 hermeticity holds, but coverage is far below the hand-written threshold and no
 gate enforces it.
@@ -422,7 +435,9 @@ secrets are hardcoded. N/A for registries (no image).
 Criteria that this SPEC honestly documents as **not met** in the current
 implementation (target gates are planned separately, not claimed here):
 
-* **R07 / N31** — no Makefile / build-system interface; CI binds to raw commands.
+* **R07 / N31** — RESOLVED: a Makefile build-system interface is present and CI
+  binds to `make <target>`. The `mutation` target is declared but not wired into
+  CI (gremlins gate is a separate later effort).
 * **C01 / C09 / N06 / N67** — no coverage gate; suite far below 85%.
 * **C03GO** — no golangci-lint. **C04GO** — no `-race`.
 * **C05GO** — no gosec. **C06GO** — no govulncheck. **C03 / N28** — no gitleaks.
