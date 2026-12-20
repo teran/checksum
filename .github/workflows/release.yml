@@ -53,9 +53,7 @@ jobs:
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: --version
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          install-only: true
       - name: Build (make build)
         run: make build
       - name: Publish release (goreleaser release --clean)
