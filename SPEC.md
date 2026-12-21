@@ -2,8 +2,9 @@
 
 **Authorship declaration (C09):** `Authorship: hand-written`. This is a
 hand-written, human-authored Go CLI. The coverage gate applicable to hand-written
-code is **≥ 85%** (C09/N67); the current test suite does **not** meet this and no
-coverage gate is enforced (see §10 CI/CD). Because the content is hand-written,
+code is **≥ 85%** (C09/N67); the current test suite now achieves ~86% aggregate
+coverage, which **meets** that threshold, but the coverage gate is **not
+enforced** in CI (see §10 CI/CD). Because the content is hand-written,
 the README AI-Generated disclaimer is **not** required (D10/N68 N/A).
 
 > **Orientation of this document.** This SPEC documents the project **as it is
@@ -171,8 +172,9 @@ checksum/
   typed config; config is **not** scattered through business code (N66 N/A).
   Validation is minimal: `--database` required (help+exit if empty), concurrency
   defaults to `runtime.NumCPU()`, pattern defaults to a raw-photo-extension regex.
-  `newConfig()` is **not** unit-tested in isolation (current-state gap; A05
-  expects config unit tests).
+  `newConfig()` is covered by isolated unit tests in `config_test.go`
+  (`TestNewConfigDefaults`, `TestNewConfigWithExplicitFlags`,
+  `TestNewConfigShortFlagAliases`, `TestConfigMetadata`).
 * **Error handling (as-is):** `log.Fatalf` / `panic` / `log.Fatal` /
   `os.Exit(1)`. Fatal errors terminate the process; there is no graceful
   structured error propagation.
@@ -389,15 +391,16 @@ planned but not yet implemented):**
 | markdownlint | D-codes | **Present** — run in both workflows |
 
 **Test suite (T01/T03) — current state:** tests exist for `database/legacy`
-(`database_test.go`) and `utils/concurrent` (`writer_test.go`). There are **no
-tests** for `main.go`, `config.go`, or `operations.go`. The database suite now
+(`database_test.go` + `database_extra_test.go`), `utils/concurrent`
+(`writer_test.go` + `writer_error_test.go`), and for the root package
+(`main_test.go`, `config_test.go`, `operations_test.go`). The database suite
 includes **race tests** (`TestConcurrentMapObjectsAndWriteOne`,
 `TestConcurrentReadDuringCommit`) that pass under `go test -race`, but **CI
 still runs only `make test` (plain `go test ./...`)** — the race detector is not
-part of CI. Tests are
-hermetic (touch only temp files / in-memory buffers; no network), so T03
-hermeticity holds, but coverage is far below the hand-written threshold and no
-gate enforces it.
+part of CI. Tests are hermetic (touch only temp files / in-memory buffers; no
+network), so T03 hermeticity holds. Aggregate coverage is ~86%, which **meets**
+the hand-written threshold (C09 ≥ 85%), but **no coverage gate is enforced in
+CI** (`make test` runs `go test ./...` without `-cover`).
 
 **Version consistency (C05/N33):** Go is stale vs SSOT and CI pins **below**
 `go.mod` (see §2) — a recorded defect.
@@ -438,7 +441,8 @@ implementation (target gates are planned separately, not claimed here):
 * **R07 / N31** — RESOLVED: a Makefile build-system interface is present and CI
   binds to `make <target>`. The `mutation` target is declared but not wired into
   CI (gremlins gate is a separate later effort).
-* **C01 / C09 / N06 / N67** — no coverage gate; suite far below 85%.
+* **C01 / C09 / N06 / N67** — no coverage gate enforced in CI (coverage itself
+  reaches ~86%, meeting the hand-written threshold, but it is not gated).
 * **C03GO** — no golangci-lint. **C04GO** — no `-race`.
 * **C05GO** — no gosec. **C06GO** — no govulncheck. **C03 / N28** — no gitleaks.
 * **C08GO / C02 / N15** — no mutation gate. **C07GO / A03** — no arch-gate.

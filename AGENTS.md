@@ -71,9 +71,13 @@ go test ./...
 
 That is the exact command `make test` (and CI) runs. Note:
 
-* The only tests are `database/legacy/database_test.go` and
-  `utils/concurrent/writer_test.go`, both **happy-path**.
-* There are **no tests** for `main.go`, `config.go`, or `operations.go`.
+* Tests exist for all modules: `database/legacy/database_test.go` +
+  `database_extra_test.go`, `utils/concurrent/writer_test.go` +
+  `writer_error_test.go`, and root `main_test.go`, `config_test.go`,
+  `operations_test.go`.
+* Aggregate coverage is ~86%, which reaches the hand-written C09 threshold
+  (≥ 85%), but CI runs only `make test` (`go test ./...` without `-cover`), so
+  **no coverage gate is enforced**.
 * CI runs `go test`, **not** `go test -race`. The concurrency path is now
   guarded by race tests in the database suite that pass under
   `go test -race ./...`, but the detector is still not part of CI.
@@ -127,7 +131,8 @@ your task touches the relevant code; otherwise do not assume they are handled.
   linter in CI yet, but keep code idiomatic.
 * **Config:** parsed centrally in `newConfig()` (`config.go`) via `cosiner/flag`
   into a **typed struct** with `names`/`usage` tags. Add new flags there, not in
-  business logic. Note `newConfig()` is not unit-tested yet.
+  business logic. `newConfig()` is covered by isolated unit tests
+  (`config_test.go`: `TestNewConfigDefaults` and others).
 * **Logging / output:** stdlib `log` for fatal errors + `fmt.Printf` for
   user-facing status lines, colored with `fatih/color`. Do **not** introduce
   logrus without a deliberate decision (the project currently uses stdlib).
