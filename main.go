@@ -106,7 +106,11 @@ func main() {
 					isChanged := false
 
 					if obj.Length == 0 {
-						obj.Length = flength(file)
+						length, err := flength(file)
+						if err != nil {
+							return err
+						}
+						obj.Length = length
 						isChanged = true
 					}
 
@@ -176,8 +180,13 @@ func main() {
 					return err
 				}
 
+				length, err := flength(path)
+				if err != nil {
+					return err
+				}
+
 				db.WriteOne(path, &database.DataObject{
-					Length:   flength(path),
+					Length:   length,
 					SHA1:     sha1,
 					SHA256:   sha256,
 					Modified: time.Now().UTC(),

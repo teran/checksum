@@ -75,7 +75,14 @@ func TestFlength(t *testing.T) {
 	path := writeTempFile(t, content)
 	defer os.Remove(path)
 
-	require.Equal(t, int64(len(content)), flength(path))
+	length, err := flength(path)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(content)), length)
+}
+
+func TestFlengthNonExistent(t *testing.T) {
+	_, err := flength("/nonexistent/path/to/file.raw")
+	require.Error(t, err)
 }
 
 func TestGenerateActualChecksum(t *testing.T) {
